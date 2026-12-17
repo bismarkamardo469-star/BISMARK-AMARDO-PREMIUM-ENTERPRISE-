@@ -5205,6 +5205,34 @@ BA.pages = (function () {
     if (cvc) cvc.addEventListener('input', function () { cvc.value = cvc.value.replace(/\D/g, '').slice(0, 4); });
   }
 
+  function sendOrderEmails(order, settings) {
+    var store = (settings && settings.store) || {};
+    if (!store.orderEmailEnabled || !store.emailjsServiceId || !store.emailjsTemplateId || !store.emailjsPublicKey) return;
+    var ownerEmail = String(store.orderNotificationEmail || store.email || '').trim();
+    var recipients = [order.customerEmail, ownerEmail].filter(function (email, i, all) {
+      return email && all.indexOf(email) === i;
+    });
+    var params = {
+      order_id: order.id,
+      customer_name: order.customerName || (order.address && order.address.name) || '',
+      customer_email: order.customerEmail || '',
+      customer_phone: order.customerPhone || '',
+      order_items: (order.items || []).map(function (item) { return item.name + ' x ' + item.qty; }).join(', '),
+      order_total: U.money(order.total),
+      payment_method: order.payment || order.paymentMethod || '',
+      payment_status: order.paymentStatus || '',
+      delivery_method: order.delivery || '',
+      delivery_address: [order.address && order.address.line1, order.address && order.address.city, order.address && order.address.region].filter(Boolean).join(', ')
+    };
+    recipients.forEach(function (email) {
+      fetch('https://api.emailjs.com/api/v1.0/email/send', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ service_id: store.emailjsServiceId, template_id: store.emailjsTemplateId, user_id: store.emailjsPublicKey,
+          template_params: Object.assign({ to_email: email, recipient_email: email }, params) })
+      }).catch(function (err) { console.warn('Order notification email could not be sent.', err); });
+    });
+  }
+
   function placeOrder() {
     if (!S.state.user) { BA.router.go('/signup'); return; }
     var st = S.settings();
@@ -5284,6 +5312,7 @@ BA.pages = (function () {
       }
       co.code = '';
       co.draft = null;
+      sendOrderEmails(res.order, st);
       BA.router.go('/success/' + res.order.id);
     };
 
@@ -6386,6 +6415,15 @@ BA.owner = (function () {
             '<div class="field"><label>Opening hours</label><input class="input" name="hours" value="' + U.esc(s.hours || '') + '"></div>' +
           '</div>' +
           '<div class="field"><label>Top announcement bar messages (one per line)</label><textarea class="input" name="announcements">' + U.esc((s.announcements || []).join('\n')) + '</textarea></div>' +
+          '<hr style="margin:18px 0"><h4 style="font-size:13.5px;margin-bottom:10px">Order email notifications</h4>' +
+          '<p style="font-size:11.5px;color:var(--muted);margin-bottom:12px">Send an order confirmation to the customer and a new-order alert to the owner using EmailJS. Configure one template with its To email field set to {{to_email}}. Available template variables: {{order_id}}, {{customer_name}}, {{customer_email}}, {{customer_phone}}, {{order_items}}, {{order_total}}, {{payment_method}}, {{payment_status}}, {{delivery_method}}, {{delivery_address}}.</p>' +
+          '<label class="check-row" style="margin-bottom:12px"><input type="checkbox" name="orderEmailEnabled"' + (s.orderEmailEnabled ? ' checked' : '') + '><span class="cbx">' + I.check + '</span><span>Enable order email notifications</span></label>' +
+          '<div class="adm-grid-2">' +
+            '<div class="field"><label>Owner notification email</label><input class="input" type="email" name="orderNotificationEmail" value="' + U.esc(s.orderNotificationEmail || s.email || '') + '"></div>' +
+            '<div class="field"><label>EmailJS Service ID</label><input class="input" name="emailjsServiceId" value="' + U.esc(s.emailjsServiceId || '') + '" placeholder="service_xxxxxxx"></div>' +
+            '<div class="field"><label>EmailJS Template ID</label><input class="input" name="emailjsTemplateId" value="' + U.esc(s.emailjsTemplateId || '') + '" placeholder="template_xxxxxxx"></div>' +
+            '<div class="field"><label>EmailJS Public Key</label><input class="input" name="emailjsPublicKey" value="' + U.esc(s.emailjsPublicKey || '') + '" placeholder="Your EmailJS public key"></div>' +
+          '</div>' +
           '<label class="check-row" style="margin-bottom:12px"><input type="checkbox" name="acceptingOrders"' + (s.acceptingOrders !== false ? ' checked' : '') + '><span class="cbx">' + I.check + '</span><span><b>Store open</b> \u2014 allow customers to place orders</span></label>' +
           '<div class="field" style="margin-bottom:0"><label>Message shown when store is paused</label><input class="input" name="closedMessage" value="' + U.esc(s.closedMessage || '') + '"></div>' +
         '</div>' +
@@ -6901,7 +6939,12 @@ BA.owner = (function () {
           hours: sf.hours.value.trim(),
           acceptingOrders: !!sf.acceptingOrders.checked,
           closedMessage: sf.closedMessage.value.trim(),
-          announcements: anns.length ? anns : next.store.announcements
+          announcements: anns.length ? anns : next.store.announcements,
+          orderEmailEnabled: !!sf.orderEmailEnabled.checked,
+          orderNotificationEmail: sf.orderNotificationEmail.value.trim(),
+          emailjsServiceId: sf.emailjsServiceId.value.trim(),
+          emailjsTemplateId: sf.emailjsTemplateId.value.trim(),
+          emailjsPublicKey: sf.emailjsPublicKey.value.trim()
         };
         S.saveSettings(next);
         BA.toast.show('Store details updated');
